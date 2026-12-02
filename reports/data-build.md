@@ -1,13 +1,13 @@
-# Data build — 2026-12-01 11:46 UTC
+# Data build — 2026-12-02 18:13 UTC
 
 | Step | Result | Detail |
 |---|---|---|
 | SEC ticker list | PASS | HTTP 200, 7965 companies |
-| SEC financials, all companies (years 2023–2025) | PASS | 8189 companies; 2025 values found — revenue 4724, cogs 2972, gross 2445, opIncome 4691, netIncome 5958, ocf 5817, capex 3587, interest 1096, assets 6242, equity 5849, debtLT 2748, debtST 1674, cash 5013, shares 5400 |
+| SEC financials, all companies (years 2023–2025) | PASS | 8189 companies; 2025 values found — revenue 4724, cogs 2972, gross 2445, opIncome 4692, netIncome 5959, ocf 5818, capex 3588, interest 1097, assets 6242, equity 5849, debtLT 2748, debtST 1674, cash 5013, shares 5400 |
 | Gaps filled from full company records (S&P 500 + Nasdaq-100) | PASS | 204 companies had gaps, 112 numbers filled; still missing revenue/profit/assets: APA, ASML, CCEP, DTE, FER, FITB, GS, HONA, MS, RF, SKYD, SYF, TFC, TRI, VMRK, VYLR, WFC, XEL, XOM |
-| Nasdaq stock list (price, market value, industry) | PASS | HTTP 200, 7375 stocks, with industry: 6580 |
-| Companies with BOTH SEC financials and a live price | PASS | 6436 tickers |
-| 1-year price history, S&P 500 + Nasdaq-100 | PASS | 512/519; missing: BF-B, EA, FDXF, HONA, KVUE, VYLR, WBD |
+| Nasdaq stock list (price, market value, industry) | PASS | HTTP 200, 7341 stocks, with industry: 6555 |
+| Companies with BOTH SEC financials and a live price | PASS | 6412 tickers |
+| 1-year price history, S&P 500 + Nasdaq-100 | PASS | 511/519; missing: AES, BF-B, EA, FDXF, HONA, KVUE, VYLR, WBD |
 | Data file written | PASS | data/fundamentals.json, 4.9 MB |
 
 **7 of 7 steps passed.** Took 27 min.
