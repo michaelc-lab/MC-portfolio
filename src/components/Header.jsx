@@ -2,20 +2,28 @@ import React, { useState, useEffect } from 'react'
 import { RefreshCw, Activity } from 'lucide-react'
 import { fmtPrice, fmtPct, formatTime } from '../lib/utils'
 
+// US session by New York time: 'open' (regular), 'extended' (pre-market / after-hours), 'night' (night trading,
+// 21:00–04:00 NY, Sun night to Fri morning, from its launch on Sun Dec 6, 2026), 'closed' (20:00–21:00 break, weekend).
+// Exchange holidays are not handled.
+const OVERNIGHT_FROM = '2026-12-06'
+export function marketStatusAt(now = new Date()) {
+  const o = {}
+  new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(now).forEach(p => { o[p.type] = p.value })
+  const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(o.weekday)
+  const mins = (+o.hour % 24) * 60 + +o.minute
+  const date = o.year + '-' + o.month + '-' + o.day
+  const isWeekday = day >= 1 && day <= 5
+  if (isWeekday && mins >= 570 && mins < 960) return 'open'
+  if (isWeekday && ((mins >= 240 && mins < 570) || (mins >= 960 && mins < 1200))) return 'extended'
+  const nightStart = day >= 0 && day <= 4 && mins >= 1260 && date >= OVERNIGHT_FROM   // Sun–Thu 21:00 onward
+  const nightEnd = isWeekday && mins < 240 && date > OVERNIGHT_FROM                    // Mon–Fri until 04:00
+  return nightStart || nightEnd ? 'night' : 'closed'
+}
+
 function useMarketStatus() {
-  const [status, setStatus] = useState('closed')
+  const [status, setStatus] = useState(() => marketStatusAt())
   useEffect(() => {
-    function compute() {
-      const et = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }))
-      const day = et.getDay()
-      const mins = et.getHours() * 60 + et.getMinutes()
-      const isWeekday = day >= 1 && day <= 5
-      if (isWeekday && mins >= 570 && mins < 960) setStatus('open')
-      else if (isWeekday && ((mins >= 240 && mins < 570) || (mins >= 960 && mins < 1200))) setStatus('extended')
-      else setStatus('closed')
-    }
-    compute()
-    const id = setInterval(compute, 60000)
+    const id = setInterval(() => setStatus(marketStatusAt()), 60000)
     return () => clearInterval(id)
   }, [])
   return status
@@ -40,11 +48,12 @@ export function pricesStuckMin(prices, now = new Date()) {
   return m >= 40 ? Math.min(m, open) : null
 }
 
-function MarketIndicator({ compact }) {
+export function MarketIndicator({ compact }) {
   const status = useMarketStatus()
   const cfg = {
     open:     { color: 'bg-terminal-green', text: compact ? 'Open'     : 'Market Open',    border: 'border-terminal-green/30', bg: 'bg-terminal-green/10', txt: 'text-terminal-green' },
     extended: { color: 'bg-terminal-amber', text: compact ? 'Extended' : 'Extended Hours', border: 'border-terminal-amber/30', bg: 'bg-terminal-amber/10', txt: 'text-terminal-amber' },
+    night:    { color: 'bg-terminal-amber', text: compact ? 'Night' : 'Open – Night Trading', border: 'border-terminal-amber/30', bg: 'bg-terminal-amber/10', txt: 'text-terminal-amber' },
     closed:   { color: 'bg-terminal-red',   text: compact ? 'Closed'   : 'Market Closed',  border: 'border-terminal-red/30',   bg: 'bg-terminal-red/10',   txt: 'text-terminal-red'   },
   }
   const c = cfg[status]
