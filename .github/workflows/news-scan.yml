@@ -98,8 +98,10 @@ jobs:
               ("layoffs", "Layoffs / restructuring", r"\b(layoffs?|lays? off|job cuts?|cut(s|ting)? (about |nearly |some |over )?(\d[\d,]* )?(\w+ )?(jobs|workers|staff|employees|positions|roles)|restructuring|plant closure|close (\d+ )?(stores|plants|factories))\b"),
               ("rating", "Rating change", r"\b(upgrade[sd]?|downgrade[sd]?|initiates? coverage|price target (cut|raised|lowered|hiked)|(cuts?|raises?) (its |the )?price target|credit rating|outlook to (negative|positive))\b"),
               ("index", "Index change", r"\b(added to|join(s|ing)?|removed from|dropped from|to replace \w+ in) the s&p 500\b|\bs&p 500 (addition|inclusion|rebalanc\w*)\b"),
-              ("move", "Big price move", r"\b(shares?|stock)\b[^.]{0,30}\b(soar\w*|surg\w*|plung\w*|plummet\w*|tumbl\w*|sink\w*|sank|crash\w*|skyrocket\w*|tank\w*|"
-                                         r"jump(s|ed)? \d+|(fall|fell|drop\w*|slid\w*|rall\w*|ris\w*|climb\w*|gain\w*|los\w*) (as much as |more than |nearly |over )?\d{1,3}(\.\d)?%)"),
+              ("move", "Big price move", r"\b(shares?|stocks?)\b[^.]{0,30}\b(soar\w*|surg\w*|plung\w*|plummet\w*|tumbl\w*|sink\w*|sank|crash\w*|skyrocket\w*|tank\w*|rall(y|ies|ied|ying)\b|"
+                                         r"jump(s|ed)? \d+|(fall|fell|drop\w*|slid\w*|rall\w*|ris\w*|climb\w*|gain\w*|los\w*) (as much as |more than |nearly |over )?\d{1,3}(\.\d)?%)|"
+                                         r"\b(soar(s|ed)?|surg(es|ed)|jump(s|ed)?|plung(es|ed)|plummet(s|ed)|tumbl(es|ed)|sink(s)?|sank|crash(es|ed)|skyrocket(s|ed)|spik(es|ed)|"
+                                         r"rall(ies|ied)|ris(es|e)|rose|climb(s|ed)|gain(s|ed)|fall(s)?|fell|drop(s|ped)|slid(es)?|slump(s|ed)|tank(s|ed)) (by )?(as much as |more than |nearly |over |about )?\d{1,3}(\.\d)?%"),
           ]
           EVENT_RES = [(k, label, re.compile(rx, re.I)) for k, label, rx in EVENT_TYPES]
           EVENT_LABEL = {k: label for k, label, _ in EVENT_TYPES}
@@ -288,7 +290,7 @@ jobs:
                           found = subj
                   return found
 
-              def find_for(self, title, etype, epos=0):
+              def find_for(self, title, etype, epos=0, all_names=False):
                   pos = self.find_pos(title)
                   if len(pos) > 1:
                       subj = {t: p for t, p in pos.items() if t not in COMMENTATORS}
@@ -307,7 +309,7 @@ jobs:
                   keep = {t: p for t, p in pos.items() if clause(p) <= ec}
                   if not keep:
                       return []
-                  if etype == "move":      # a price move belongs to the first company named, not to rivals in the same headline
+                  if etype == "move" and not all_names:   # a price move belongs to the first company named, not to rivals in the same headline
                       return [min(keep, key=keep.get)]
                   return sorted(keep, key=keep.get)
 
@@ -506,6 +508,29 @@ jobs:
               return k, pos
 
 
+          UP_RE = re.compile(r"\b(soar\w*|surg\w*|jump\w*|rall\w*|ris(e|es|ing)|rose|climb\w*|gain\w*|skyrocket\w*|spik\w*|record high)\b", re.I)
+          DOWN_RE = re.compile(r"\b(plung\w*|plummet\w*|tumbl\w*|sink\w*|sank|crash\w*|tank\w*|fall\w*|fell|drop\w*|slid\w*|slump\w*|los(e|es|ing)|lost)\b", re.I)
+
+
+          def move_dir(title):
+              """+1 up / -1 down / 0 unclear, from the words of a price-move headline."""
+              up, down = UP_RE.search(title), DOWN_RE.search(title)
+              if up and not down:
+                  return 1
+              if down and not up:
+                  return -1
+              if up and down:
+                  return 1 if up.start() < down.start() else -1
+              return 0
+
+
+          def names_ticker(title, t):
+              """The ticker written as a word in a headline ("PANW, CRWD Stocks Rally") — only used for a stock that really moved."""
+              if len(t) < 3 or title.upper() == title:
+                  return False
+              return bool(re.search(r"(?<![A-Za-z0-9$.])\$?" + re.escape(t) + r"(?![A-Za-z0-9])", title))
+
+
           def event_type(title):
               return event_match(title)[0]
 
@@ -546,22 +571,50 @@ jobs:
                   ev["time"] = max(r["time"] for r in ev["reports"])
                   ev["first"] = min(r["time"] for r in ev["reports"])
 
+              def same_way(t, title):
+                  mv = moves.get(t)
+                  if not mv:
+                      return False
+                  pct = mv["pct"] if isinstance(mv, dict) else mv
+                  d = move_dir(title)
+                  return d != 0 and (d > 0) == (pct > 0)
+
               seen = set()
               for s in stories:
                   title = re.sub(r"\s+(By|via) (Investing\.com|Reuters|Bloomberg|MarketWatch|Benzinga|Zacks)\s*$", "", (s.get("title") or "").strip())
                   s = dict(s, title=title)
                   if not title or JUNK_SOURCES.search(s.get("source") or "") or JUNK_SOURCES.search(s.get("url") or ""):
                       continue
-                  k = norm_title(title) + "|" + (s.get("source") or "").lower()
+                  k = norm_title(title) + "|" + (s.get("source") or "").lower() + "|" + (s.get("for") or "")
                   if k in seen:
                       continue
                   seen.add(k)
                   et, epos = event_match(title)
                   if not et:
                       continue
-                  tick = matcher.find_for(title, et, epos)
+                  if s.get("for"):                   # a story found by searching for one stock that moved big
+                      t = s["for"]
+                      if t not in matcher.by_ticker or t not in moves:
+                          continue
+                      if not (t in matcher.find_for(title, et, epos, all_names=True) or names_ticker(title, t)):
+                          continue
+                      if et == "move" and not same_way(t, title):
+                          continue
+                      add(t, et, s, official=bool(OFFICIAL_SOURCES.search(s.get("source") or "")))
+                      continue
+                  tick = matcher.find_for(title, et, epos, all_names=(et == "move"))
                   if not tick or len(tick) > 3:      # 4+ companies in one headline = a roundup, not an event
                       continue
+                  if et == "move" and not re.search(r"\b(shares?|stocks?)\b", title, re.I):
+                      # "Palo Alto jumps 14%" (no word "stock"): could be sales or traffic — only used for a stock that really moved that way
+                      tick = [t for t in tick if same_way(t, title)]
+                      if not tick:
+                          continue
+                  if et == "move" and len(tick) > 1:
+                      # several companies in one move headline: each one that really moved the same way gets it;
+                      # if none of them has a confirmed move, only the first company named (as before)
+                      confirmed = [t for t in tick if same_way(t, title)]
+                      tick = confirmed or tick[:1]
                   for t in tick:
                       add(t, et, s, official=bool(OFFICIAL_SOURCES.search(s.get("source") or "")))
 
@@ -589,10 +642,17 @@ jobs:
                       continue
                   price_only[t] = (mv, info)
               for t, (mv, info) in price_only.items():
+                  had_news = (t, "move") in events
                   add(t, "move", {"title": "%s shares %s %.1f%% %s" % (clean_name(matcher.by_ticker[t]["name"]), "up" if mv["pct"] > 0 else "down", abs(mv["pct"]), mv["when"]),
                                   "url": "", "source": "Price data", "time": mv["time"]})
                   events[(t, "move")]["move"] = info
-                  events[(t, "move")]["priceOnly"] = True
+                  if had_news:                     # a news headline already explains this move: show it, not "no news found yet"
+                      events[(t, "move")]["priceOnly"] = False
+                      events[(t, "move")]["reports"] = [r for r in events[(t, "move")]["reports"] if r["source"] != "Price data"]
+                      events[(t, "move")]["time"] = max(r["time"] for r in events[(t, "move")]["reports"])
+                      events[(t, "move")]["priceConfirmed"] = True
+                  else:
+                      events[(t, "move")]["priceOnly"] = True
 
               # keep events from earlier runs that are still inside the window (a story can drop out of a feed)
               for ev in prev_events or []:
@@ -603,7 +663,8 @@ jobs:
                       if r.get("source") == "SEC filing" or OFFICIAL_SOURCES.search(r.get("source") or ""):
                           return True
                       et, ep = event_match(r.get("headline") or "")
-                      return et == ev.get("type") and ev["ticker"] in matcher.find_for(r.get("headline") or "", et, ep)
+                      h = r.get("headline") or ""
+                      return et == ev.get("type") and (ev["ticker"] in matcher.find_for(h, et, ep, all_names=(et == "move")) or (et == "move" and names_ticker(h, ev["ticker"])))
                   ev = dict(ev, reports=[r for r in ev.get("reports", []) if still_ok(r)])
                   if not ev["reports"]:
                       continue
@@ -628,6 +689,14 @@ jobs:
                       cur["official"] = cur["official"] or ev.get("official", False)
                       if ev.get("sec") and not cur.get("sec"):
                           cur["sec"] = ev["sec"]
+                      if cur.get("priceOnly") and any(r.get("source") != "Price data" for r in cur["reports"]):
+                          # this run's fresh price move + a headline that explained it in an earlier run
+                          cur["priceOnly"] = False
+                          cur["priceConfirmed"] = True
+                          cur["reports"] = [r for r in cur["reports"] if r.get("source") != "Price data"]
+                          best = cur["reports"][0]
+                          cur.update({"headline": best["headline"], "url": best["url"], "source": best["source"],
+                                      "time": max(r["time"] for r in cur["reports"])})
 
               out = []
               for ev in events.values():
@@ -635,13 +704,34 @@ jobs:
                   ev["sourceCount"] = len(names)
                   major = any(MAJOR_SOURCES.search(r["source"]) for r in ev["reports"])
                   # tier 1 = shown by default: an official release / filing, a major outlet, or 2+ independent sources (or a real price move)
-                  ev["tier"] = 1 if (ev["official"] or major or len(names) >= 2 or ev["type"] == "move" and any(r["source"] == "Price data" for r in ev["reports"])) else 2
+                  ev["tier"] = 1 if (ev["official"] or major or len(names) >= 2 or ev["type"] == "move" and (ev.get("priceConfirmed") or any(r["source"] == "Price data" for r in ev["reports"]))) else 2
                   # a lone "Big price move" from price data alone is kept; any other event needs a real report
                   if not names and ev["type"] != "move":
                       continue
                   out.append(ev)
               out.sort(key=lambda e: e["time"], reverse=True)
               return out
+
+
+          def mover_search(events, matcher, budget=90, max_n=25):
+              """Every big mover still listed as "no news found yet" gets its own Google News search (last day).
+              Results are tagged with that stock and only count if the headline names it and moves the same way."""
+              todo = [e for e in events if e.get("priceOnly")]
+              todo.sort(key=lambda e: -abs((e.get("move") or {}).get("pct") or 0))
+              out, ok, n, t0 = [], 0, 0, time.time()
+              for e in todo[:max_n]:
+                  if time.time() - t0 > budget or GOOGLE_STATE["off"]:
+                      break
+                  t = e["ticker"]
+                  name = (ALIASES.get(t) or [clean_name(matcher.by_ticker[t]["name"])])[0]
+                  st, items = google_news('"%s" stock' % name)
+                  n += 1
+                  ok += st == 200
+                  for i in items:
+                      i["for"] = t
+                  out += items
+                  time.sleep(0.8)
+              return ok, out, n
 
 
           # ── main ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -730,6 +820,11 @@ jobs:
                   except Exception:
                       prev = []
               events = build(stories, matcher, filings, moves, prev)
+              extra = mover_search(events, matcher)
+              note("Google News: searches for big movers without news", 200 if extra[0] else ("skipped" if not extra[2] else "fail"), len(extra[1]),
+                   "%d/%d answered" % (extra[0], extra[2]))
+              if extra[1]:
+                  events = build(stories + extra[1], matcher, filings, moves, prev)
               doc = {"asOf": NOW.isoformat(), "windowHours": KEEP_HOURS, "companies": len(members), "listSource": list_src,
                      "storiesRead": len(stories), "sources": status, "events": events}
               with open(out_path, "w") as f:
